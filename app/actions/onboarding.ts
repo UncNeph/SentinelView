@@ -70,6 +70,54 @@ export async function createOrganizationAction(
 
   const { name, industry, employeeCount } = parsed.data;
 
+  const { data: profileRow } = await supabase
+    .from("profiles")
+    .select("id, organization_id")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (!profileRow) {
+    const fullName =
+      typeof user.user_metadata?.full_name === "string"
+        ? user.user_metadata.full_name
+        : null;
+    const { error: profileInsertError } = await supabase.from("profiles").insert({
+      id: user.id,
+      role: "owner",
+      full_name: fullName,
+    });
+    if (profileInsertError) {
+      console.error(profileInsertError);
+      return {
+        ok: false,
+        message:
+          "Could not initialize your account profile. Try signing out and back in.",
+      };
+    }
+  } else if (profileRow.organization_id) {
+    const { data: linkedOrg } = await supabase
+      .from("organizations")
+      .select("id")
+      .eq("id", profileRow.organization_id)
+      .maybeSingle();
+    if (linkedOrg) {
+      revalidatePath("/", "layout");
+      redirect(getFirstProfilingStepPath());
+    }
+    const { error: clearLinkError } = await supabase
+      .from("profiles")
+      .update({ organization_id: null })
+      .eq("id", user.id);
+    if (clearLinkError) {
+      console.error(clearLinkError);
+      return {
+        ok: false,
+        message:
+          "Your profile has a stale workspace link. Contact support if this persists.",
+      };
+    }
+  }
+
   const orgId = randomUUID();
   const { error: orgError } = await supabase.from("organizations").insert({
     id: orgId,
